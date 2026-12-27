@@ -370,6 +370,34 @@ def test_wait_for_result_needs_proof():
     assert seen[2] == (2000 - L.TX_WINDOW, 2000), "a nonsense first ledger falls back to the wide window"
 
 
+def test_empty_ledgers_proof_by_scan():
+    """A server answers "searched_all: false" when the range holds an empty ledger. The tool then
+    reads each ledger itself; only a full set of validated ledgers without the payment is proof."""
+    def server(ledgers, searched=False):
+        def request(req, allow_errors=(), client=None):
+            if hasattr(req, "transaction"):
+                return {"error": "txnNotFound", "searched_all": searched}
+            seq = int(req.ledger_index)
+            if seq not in ledgers:
+                raise RuntimeError("ledger not found")
+            validated, txs = ledgers[seq]
+            return {"validated": validated, "ledger": {"ledger_index": seq, "transactions": txs}}
+        led = _led([MAYBE])
+        led.request = request
+        return led
+    full = {n: (True, [H[5]] if n % 2 else []) for n in range(1991, 2001)}
+    w = lambda ledgers, **k: L.wait_for_result(server(ledgers), H[0], 2000, timeout=0, **k)[0]
+    assert w(full, first_ledger=1992) == "EXPIRED", "every ledger read, payment in none: proof"
+    assert w({**full, 1995: (False, [])}, first_ledger=1992) == "PENDING", "a ledger that is not validated proves nothing"
+    assert w({k: v for k, v in full.items() if k != 1996}, first_ledger=1992) == "PENDING", "a missing ledger proves nothing"
+    assert w({**full, 1997: (True, [H[0].lower()])}, first_ledger=1992) == "PENDING", "the payment is in a ledger: never 'absent'"
+    assert w({**full, 1998: (True, [{"hash": H[0]}])}, first_ledger=1992) == "PENDING", "an answer in another shape proves nothing"
+    assert w({**full, 1999: (True, None)}, first_ledger=1992) == "PENDING"
+    wide = {n: (True, []) for n in range(1800, 2001)}
+    assert w(wide) == "PENDING", "without the signing ledger the range is too wide to read ledger by ledger"
+    assert L.SCAN_MAX <= 30
+
+
 def test_result_without_code_is_not_final():
     """account_tx shows the payments as validated but with no result code. They must not be logged
     as failed (which a later run would reopen)."""
