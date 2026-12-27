@@ -217,7 +217,9 @@ python setup_wallet.py config.json rHELPER --remove-key --live
    is offered to the network, and the write is forced to disk.
 2. A payment is sent again only after the servers have **proven** it never applied: every server
    that answers must say it searched every ledger the payment could have been in and it is not
-   there, and with two or more servers in the config at least two must answer. "Not found" alone is
+   there (or, when a server cannot say so, the tool reads each of those ledgers from it and finds
+   them all validated and without the payment), and with two or more servers in the config at
+   least two must answer. "Not found" alone is
    never enough, because a server can be behind or can have dropped old ledgers. If servers
    disagree about a payment, it is treated as unknown.
 3. Until there is proof either way the payment stays `PENDING`, counts as paid, and the run stops

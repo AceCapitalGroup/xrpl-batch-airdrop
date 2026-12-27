@@ -13,7 +13,7 @@ from decimal import Decimal, InvalidOperation
 
 from xrpl.clients import JsonRpcClient
 from xrpl.core.addresscodec import is_valid_classic_address
-from xrpl.models.requests import AccountInfo, AccountLines, AccountObjects, Fee, ServerInfo, Tx
+from xrpl.models.requests import AccountInfo, AccountLines, AccountObjects, Fee, Ledger as LedgerRequest, ServerInfo, Tx
 
 LOG_FIELDS = ["time", "address", "amount", "status", "result", "tx_hash",
               "last_ledger", "ledger_index", "delivered", "note"]
@@ -21,6 +21,7 @@ LOG_STATUS = ("PENDING", "SUCCESS", "FAILED", "NOTAPPLIED")
 TF_PARTIAL_PAYMENT = 0x00020000
 BUSY = ("tooBusy", "noNetwork", "noCurrent", "noClosed", "slowDown", "notSynced", "notReady")
 TX_WINDOW = 100     # ledgers searched back from a transaction's last ledger when proving it never applied
+SCAN_MAX = 30          # most ledgers the ledger-by-ledger proof will read per server
 LLS_MAX = 50        # so a transaction's last ledger is never set more than this far ahead
 CONFIG_KEYS = {"name", "servers", "runs_dir", "signer", "wallets", "tokens", "never_pay", "exclude_file", "memo_text",
                "max_fee_drops", "batch_max_fee_drops", "batches_per_wallet", "ticket_lls_ahead", "release_leftover_tickets"}
@@ -378,6 +379,28 @@ class Ledger:
             if not marker:
                 return sorted(tk)
 
+    def _absent_by_scan(self, client, tx_hash, lo, hi):
+        """True only if this server shows every ledger from lo to hi as validated and none of them
+        holds the transaction. Needed because a server answers "searched_all: false" for a range
+        that contains an empty ledger (common on testnet), even when it has every ledger."""
+        if hi - lo > SCAN_MAX:
+            return False
+        want = str(tx_hash).upper()
+        try:
+            for seq in range(lo, hi + 1):
+                r = self.request(LedgerRequest(ledger_index=seq, transactions=True, expand=False), client=client)
+                led = r.get("ledger") or {}
+                if r.get("validated") is not True or int(led.get("ledger_index", -1)) != seq:
+                    return False
+                txs = led.get("transactions")
+                if not isinstance(txs, list) or any(not isinstance(t, str) for t in txs):
+                    return False
+                if want in (t.upper() for t in txs):
+                    return False
+            return True
+        except Exception:
+            return False
+
     def find_tx(self, tx_hash, last_ledger, first_ledger=None):
         """Look a transaction up on every server. Returns (fields, proven_absent).
 
@@ -399,7 +422,7 @@ class Ledger:
             except Exception:
                 continue
             if r.get("error") == "txnNotFound":
-                if r.get("searched_all") is True:
+                if r.get("searched_all") is True or self._absent_by_scan(c, tx_hash, lo, lls):
                     absent += 1
                 else:
                     vague += 1
