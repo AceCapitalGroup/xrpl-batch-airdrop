@@ -378,15 +378,19 @@ class Ledger:
             if not marker:
                 return sorted(tk)
 
-    def find_tx(self, tx_hash, last_ledger):
+    def find_tx(self, tx_hash, last_ledger, first_ledger=None):
         """Look a transaction up on every server. Returns (fields, proven_absent).
 
         fields: the validated result if any server has it, else None.
         proven_absent: True only if EVERY server that answered says it searched every ledger the
-        transaction could be in (the TX_WINDOW ledgers up to its last ledger) and it is not there,
+        transaction could be in (from the ledger it was signed in, when the log has it, else the
+        TX_WINDOW ledgers up to its last ledger) and it is not there,
         and at least two answered when two or more are configured. A plain "not found" proves
         nothing: that server may be behind, or may have dropped those ledgers."""
-        lo = max(1, int(last_ledger) - TX_WINDOW)
+        lls = int(last_ledger)
+        lo = max(1, lls - TX_WINDOW)
+        if first_ledger and 0 <= lls - int(first_ledger) <= TX_WINDOW:
+            lo = max(1, int(first_ledger) - 1)      # only the ledgers it could really be in
         found, absent, vague = [], 0, 0
         for c in self.clients:
             try:
@@ -436,14 +440,14 @@ def tx_fields(result):
     }
 
 
-def wait_for_result(ledger, tx_hash, last_ledger, timeout=180, poll=2):
+def wait_for_result(ledger, tx_hash, last_ledger, timeout=180, poll=2, first_ledger=None):
     """Wait until a transaction is in a validated ledger, or is proven never to have applied.
     Returns (status, fields): SUCCESS, FAILED, EXPIRED (proven absent: it can never apply) or
     PENDING (not known yet; never treat this as "did not happen")."""
     t0 = time.time()
     while True:
         try:
-            f, absent = ledger.find_tx(tx_hash, last_ledger)
+            f, absent = ledger.find_tx(tx_hash, last_ledger, first_ledger)
             if f is not None:
                 return ("SUCCESS" if f["result"] == "tesSUCCESS" else "FAILED"), f
             if absent:

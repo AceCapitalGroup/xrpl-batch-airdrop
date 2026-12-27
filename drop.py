@@ -72,7 +72,7 @@ def settle(ledger, sub, tag, write=True, retry_failed=False):
     """Work out who is finished from the log, settling earlier unknown payments against the ledger.
     Returns (done, unknown): done is the set of (address, token) that must not be paid again;
     unknown counts payments whose outcome no server could prove yet."""
-    token_of, last = {}, {}
+    token_of, last, first_of = {}, {}, {}
     for r in L.read_log(sub):
         h = r["tx_hash"]
         note = r["note"].split()
@@ -80,12 +80,14 @@ def settle(ledger, sub, tag, write=True, retry_failed=False):
             if note[:1] not in (["batch"], ["single"]):
                 L.die("{}: the first row of payment {} does not name its token. The log is damaged.".format(L.log_path(sub), h[:16]))
             token_of[h] = note[-1]      # the first row of a payment carries its token
+            first_of[h] = r["ledger_index"] if r["status"] == "PENDING" and r["ledger_index"].isdigit() else None
         last[h] = r
     done, unknown = set(), 0
     for h, r in last.items():
         st, res = r["status"], r["result"]
         if st == "PENDING":
-            status, f = L.wait_for_result(ledger, h, r["last_ledger"], timeout=60 if write else 0, poll=3)
+            status, f = L.wait_for_result(ledger, h, r["last_ledger"], timeout=60 if write else 0, poll=3,
+                                          first_ledger=first_of.get(h))
             if status == "PENDING":
                 unknown += 1
                 done.add((r["address"], token_of[h]))     # unknown is never treated as unpaid

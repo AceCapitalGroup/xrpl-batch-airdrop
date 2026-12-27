@@ -122,9 +122,9 @@ def send_one(ledger, cfg, wallet, run_dir, it):
     h = signed.get_hash()
     row = {"address": it["address"], "amount": L.fmt(it["amount"]), "tx_hash": h, "last_ledger": cur + 20}
     note = "single " + token_key(it)
-    L.append_log(run_dir, dict(row, status="PENDING", result="submitted", note=note))
+    L.append_log(run_dir, dict(row, status="PENDING", result="submitted", note=note, ledger_index=cur))
     prelim = _submit_all(ledger, signed, ledger.i)
-    status, f = L.wait_for_result(ledger, h, cur + 20)
+    status, f = L.wait_for_result(ledger, h, cur + 20, first_ledger=cur)
     if status == "PENDING":
         return "STOP", "no final result after 3 minutes; run again later to settle it (it is logged)"
     if status == "EXPIRED":     # proven absent
@@ -178,7 +178,7 @@ def ensure_tickets(ledger, cfg, wallet, want):
                           fee=str(fee), last_ledger_sequence=cur + 10)
         signed = sign(tx, wallet)
         answer = _submit_all(ledger, signed, ledger.i)
-        status, f = L.wait_for_result(ledger, signed.get_hash(), cur + 10, timeout=120, poll=1)
+        status, f = L.wait_for_result(ledger, signed.get_hash(), cur + 10, timeout=120, poll=1, first_ledger=cur)
         if status == "PENDING":
             raise RuntimeError("could not confirm whether Tickets were reserved; run again in a minute")
         if status != "SUCCESS":
@@ -208,7 +208,7 @@ def release_tickets(ledger, cfg, wallet):
                                  last_ledger_sequence=lls), wallet)
         _submit_all(ledger, signed, n)
         sent.append(signed.get_hash())
-    freed = sum(L.wait_for_result(ledger, h, lls, timeout=150, poll=2)[0] == "SUCCESS" for h in sent)
+    freed = sum(L.wait_for_result(ledger, h, lls, timeout=150, poll=2, first_ledger=cur)[0] == "SUCCESS" for h in sent)
     time.sleep(4)
     return freed, len(ledger.tickets(cfg["sender"]))
 
@@ -290,6 +290,7 @@ def ticket_wave(ledger, cfg, wallet, run_dir, groups, tickets):
         for it, h in zip(b["items"], b["hashes"]):
             L.append_log(run_dir, {"address": it["address"], "amount": L.fmt(it["amount"]), "tx_hash": h,
                                    "last_ledger": lls, "status": "PENDING", "result": "submitted",
+                                   "ledger_index": cur,     # first ledger it could be in: bounds the proof search
                                    "note": "batch {} {}".format(b["outer"], token_key(it))})
     answers = {}
     for n, b in enumerate(wave):    # spread the round across the servers
@@ -322,7 +323,7 @@ def ticket_wave(ledger, cfg, wallet, run_dir, groups, tickets):
     proven_gone = {}
     for b in wave:
         if b["outer"] not in seen:
-            f, absent = ledger.find_tx(b["outer"], lls)
+            f, absent = ledger.find_tx(b["outer"], lls, cur)
             if f is not None:
                 seen[b["outer"]] = (f["result"], f["ledger_index"], None)
             proven_gone[b["outer"]] = absent and f is None
@@ -331,7 +332,7 @@ def ticket_wave(ledger, cfg, wallet, run_dir, groups, tickets):
             r = seen.get(h)
             if r is None:
                 if b["outer"] in seen:      # the Batch landed; did this payment land with it?
-                    f, absent = ledger.find_tx(h, lls)
+                    f, absent = ledger.find_tx(h, lls, cur)
                 else:                       # a payment cannot apply without its Batch
                     f, absent = None, proven_gone[b["outer"]]
                 if f is not None:
