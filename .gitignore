@@ -1,0 +1,21 @@
+# Your settings, lists and run data must never go in the repo.
+*.json
+!config.example.json
+*.csv
+*.tsv
+*.xlsx
+*.xls
+*.txt
+!requirements.txt
+runs/
+runs-*/
+tests/.work/
+.env
+.env.*
+*.key
+*.pem
+__pycache__/
+*.pyc
+.venv/
+venv/
+.DS_Store
