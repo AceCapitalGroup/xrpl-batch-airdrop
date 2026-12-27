@@ -77,6 +77,7 @@ class FakeLedger:
         self.proof = True
         self.find_sees = True   # can a lookup by id see what landed?
         self.signed = []
+        self.windows = []
         self.tk = list(range(5000, 5250))
 
     def next_server(self): pass
@@ -106,7 +107,8 @@ class FakeLedger:
     def delivered(self, h):
         return {"currency": "AAA", "issuer": ISSUER, "value": "1"}
 
-    def find_tx(self, h, last_ledger):
+    def find_tx(self, h, last_ledger, first_ledger=None):
+        self.windows.append((first_ledger, last_ledger))
         if h in self.landed and self.find_sees:
             return {"validated": True, "result": self.landed[h], "delivered": self.delivered(h),
                     "ledger_index": self.cur + 1}, False
@@ -220,6 +222,8 @@ def test_proven_absent_is_retried():
     res, stop = quiet(E.ticket_wave, f, engine_cfg(), SENDER, d, [items(8)], f.tk)
     assert [o for _, o, _ in res] == ["RETRY"] * 8 and stop is None
     assert statuses(d) == ["NOTAPPLIED"] * 8
+    assert f.windows and all(w == (f.cur, f.cur + 8) for w in f.windows), "proof search is bounded by the signing ledger"
+    assert all(r["ledger_index"] == str(f.cur) for r in L.read_log(d) if r["status"] == "PENDING")
 
 
 def test_dead_rounds_stop():
@@ -360,6 +364,10 @@ def test_wait_for_result_needs_proof():
     led.request = lambda req, allow_errors=(), client=None: seen.append((req.min_ledger, req.max_ledger)) or MAYBE
     L.wait_for_result(led, H[0], 2000, timeout=0)
     assert seen[0] == (2000 - L.TX_WINDOW, 2000), "the lookup must name the ledger range"
+    L.wait_for_result(led, H[0], 2000, timeout=0, first_ledger=1992)
+    assert seen[1] == (1991, 2000), "with the signing ledger known, only the ledgers it could be in are searched"
+    L.wait_for_result(led, H[0], 2000, timeout=0, first_ledger=5)
+    assert seen[2] == (2000 - L.TX_WINDOW, 2000), "a nonsense first ledger falls back to the wide window"
 
 
 def test_result_without_code_is_not_final():
